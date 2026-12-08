@@ -33,10 +33,17 @@ def run_git(repo: Path, *args: str) -> str:
     return result.stdout
 
 
-def list_branches(repo: Path) -> list[Branch]:
+def list_branches(repo: Path, *, merged: str | None = None, unmerged: str | None = None) -> list[Branch]:
+    filters = []
+    if merged is not None:
+        commit = run_git(repo, "rev-parse", "--verify", "--end-of-options", f"{merged}^{{commit}}").strip()
+        filters.append(f"--merged={commit}")
+    elif unmerged is not None:
+        commit = run_git(repo, "rev-parse", "--verify", "--end-of-options", f"{unmerged}^{{commit}}").strip()
+        filters.append(f"--no-merged={commit}")
     output = run_git(
         repo, "for-each-ref", "--sort=refname", "--sort=-committerdate",
-        f"--format={REF_FORMAT}", "refs/heads/",
+        f"--format={REF_FORMAT}", *filters, "refs/heads/",
     )
     branches = []
     for line in output.split("\n"):
@@ -62,14 +69,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="git-branch-table", description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path("."), help="directory containing a Git repository")
     parser.add_argument("--format", choices=("table", "json"), default="table")
+    reachability = parser.add_mutually_exclusive_group()
+    reachability.add_argument("--merged", metavar="REV", help="include tips reachable from REV")
+    reachability.add_argument("--unmerged", metavar="REV", help="include tips that are outside REV ancestry")
     args = parser.parse_args(argv)
 
     try:
-        branches = list_branches(args.repo)
+        branches = list_branches(args.repo, merged=args.merged, unmerged=args.unmerged)
     except (OSError, RuntimeError) as error:
         parser.exit(2, f"git-branch-table: {error}\n")
-    print(json.dumps([asdict(branch) for branch in branches], indent=2)
-          if args.format == "json" else render_table(branches))
+    if args.format == "json":
+        print(json.dumps([asdict(branch) for branch in branches], indent=2))
+    else:
+        print(render_table(branches))
     return 0
 
 
